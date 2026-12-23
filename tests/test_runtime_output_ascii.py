@@ -359,7 +359,7 @@ def test_console_script_entry_point_exists():
 
 
 def test_module_invocation_still_reaches_main():
-    """`python -m jobscout.run` must still run the pipeline — the daily cron uses it.
+    """`python -m jobscout.run` must still run the pipeline — `daily_run.yml` uses it.
 
     The sibling test above covers the *installed* path and deliberately says nothing
     about the `__main__` block, which leaves a hole worth closing explicitly: delete
