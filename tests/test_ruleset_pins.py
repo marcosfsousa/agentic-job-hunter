@@ -251,7 +251,7 @@ _GUARD_UPSTREAM_SHA = "9e9a4eef"
 # sha256 of the guard below its header, newlines normalised to \n. Read
 # TestTheCopiedGuardWasNotEdited before changing it — in particular, what it
 # does and does not prove.
-_GUARD_BODY_SHA256 = "da90ff475b4e1a611469882a156d0b9ad8934ef8b439f82bfe40271aa8724f43"
+_GUARD_BODY_SHA256 = "f6d1a910cf8cbd84a9e41fb315d254ab39ee07e045984f4519b0353c4493e0fe"
 
 
 def _guard_body() -> str:

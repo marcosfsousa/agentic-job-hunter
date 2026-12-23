@@ -114,7 +114,7 @@ _PROTECTED_BRANCH = "main"
 
 # tests.yml, not ci.yml — this repo's deterministic gate. The other two
 # workflows are deliberately not covered here and must never become required
-# checks: daily_run.yml is `schedule` + `workflow_dispatch` and never reports on
+# checks: daily_run.yml is `workflow_dispatch` only and never reports on
 # a pull request at all, and claude.yml carries a `paths-ignore`, so a prose-only
 # pull request does not trigger it. Requiring either would leave a pull request
 # waiting forever on a check that never arrives — the exact failure this file
