@@ -43,9 +43,10 @@ MAX_OUTPUT_TOKENS = 2560
 class JobScoutEvaluationError(Exception):
     """Raised by the pipeline when jobs were sent for evaluation and none was scored.
 
-    One failed evaluation is a bad response, and the run carries on without it. All of
-    them failing is a broken SDK call, key or account, and must exit non-zero:
-    otherwise it reads as a day with no matches (#166).
+    Some failing is tolerated, and the run carries on without them. None succeeding
+    usually means a broken SDK call, key, account or response format, and must exit
+    non-zero: otherwise it reads as a day with no matches (#166). A pool of one that
+    fails counts too.
     """
 
 
