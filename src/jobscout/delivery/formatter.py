@@ -8,7 +8,8 @@ from jobscout.models import ScoredJob
 def format_digest(jobs: list[ScoredJob], run_date: date | None = None) -> str:
     """Render evaluated jobs as a markdown digest.
 
-    Only jobs with a completed LLM evaluation (llm_score not None) are included.
+    Jobs with a completed LLM evaluation (llm_score not None) are ranked. The rest are
+    named in a closing section, so a failed evaluation is visible to the reader.
     Jobs are assumed to arrive sorted by final_score descending.
 
     Args:
@@ -20,11 +21,12 @@ def format_digest(jobs: list[ScoredJob], run_date: date | None = None) -> str:
     """
     run_date = run_date or date.today()
     evaluated = [j for j in jobs if j.llm_score is not None]
+    unscored = [j for j in jobs if j.llm_score is None]
 
     title = f"# JobScout Digest — {run_date.isoformat()}\n\n"
 
     if not evaluated:
-        return title + "_No evaluated matches for today._\n"
+        return title + "_No evaluated matches for today._\n" + _format_unscored(unscored)
 
     count = f"**{len(evaluated)} match{'es' if len(evaluated) != 1 else ''}** after evaluation.\n\n---\n\n"
 
@@ -32,7 +34,15 @@ def format_digest(jobs: list[ScoredJob], run_date: date | None = None) -> str:
     for rank, job in enumerate(evaluated, start=1):
         sections.append(_format_job(rank, job))
 
-    return "\n".join(sections)
+    return "\n".join(sections) + _format_unscored(unscored)
+
+
+def _format_unscored(jobs: list[ScoredJob]) -> str:
+    """List jobs whose evaluation failed, or return an empty string when none did."""
+    if not jobs:
+        return ""
+    lines = [f"- {j.listing.title} — {j.listing.company} ([View]({j.listing.url}))" for j in jobs]
+    return "\n## Could not be scored\n\n" + "\n".join(lines) + "\n"
 
 
 def _format_job(rank: int, job: ScoredJob) -> str:

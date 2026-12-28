@@ -182,7 +182,7 @@ async def run_pipeline(
     else:
         with JobDatabase(config.db_path) as db:
             _sync_feedback(db, feedback_path)
-            newly_seen = db.filter_unseen(all_jobs)
+            newly_seen = db.filter_unseen(all_jobs, max_attempts=config.max_evaluation_attempts)
             # Before evaluation, not after: get_interested_descriptions below reads the
             # text of these rows. A run that scores nothing takes them back out.
             db.mark_seen_bulk(newly_seen)
@@ -222,7 +222,8 @@ async def run_pipeline(
 
     # Checked before delivery, so a failed re-run cannot overwrite the digest an earlier
     # run wrote today. An empty pool is a quiet day, not a failure.
-    scored = sum(1 for job in evaluated if job.evaluation is not None)
+    scored = [job for job in evaluated if job.evaluation is not None]
+    unscored = [job for job in evaluated if job.evaluation is None]
     if evaluated and not scored:
         if not dry_run:
             with JobDatabase(config.db_path) as db:
@@ -231,6 +232,16 @@ async def run_pipeline(
             f"All {len(evaluated)} evaluations failed - no digest written. "
             "See the 'Evaluation failed' warnings above for the cause."
         )
+
+    # Only here, past the raise: a run that scores nothing says something is broken, not
+    # that these listings are, so it does not use up one of their attempts.
+    if not dry_run:
+        with JobDatabase(config.db_path) as db:
+            db.record_evaluation_results(
+                [job.listing for job in scored],
+                [job.listing for job in unscored],
+                max_attempts=config.max_evaluation_attempts,
+            )
 
     # ------------------------------------------------------------------
     # Deliver
@@ -244,12 +255,14 @@ async def run_pipeline(
         with JobDatabase(config.db_path) as db:
             db.mark_in_digest([(j.listing.id, j.listing.source) for j in email_jobs], run_date)
         if email_jobs:
-            email_digest = format_digest(email_jobs, run_date)
+            # Unscored listings ride along but never trigger an email. CI throws the
+            # written digest away, so this is the only copy a reader gets there.
+            email_digest = format_digest([*email_jobs, *unscored], run_date)
             await send_digest(email_digest, config, run_date)
         else:
             logger.info("Email skipped - no jobs scored >= %d/10", min_score)
 
-    logger.info("Pipeline complete - %d of %d jobs scored", scored, len(evaluated))
+    logger.info("Pipeline complete - %d of %d jobs scored", len(scored), len(evaluated))
     return evaluated
 
 

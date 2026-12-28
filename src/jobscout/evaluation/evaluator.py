@@ -108,9 +108,9 @@ async def evaluate_jobs(
                 )
                 evaluated = second
         # Deliberately here, and not inside _evaluate_one. That function's bare
-        # `except Exception` returns the job unevaluated, and format_digest then drops
-        # unevaluated rows entirely - so an arithmetic check that raised in there would
-        # delete the row it was meant to flag, which is the opposite of what #95 asks
+        # `except Exception` returns the job unevaluated, and format_digest only
+        # names unevaluated rows - so an arithmetic check that raised in there would lose
+        # the score of the row it was meant to flag, which is the opposite of what #95 asks
         # for. Here the response has already been parsed and kept; all this can do is
         # attach a warning. It also runs on the surviving evaluation after re-eval, so
         # a discarded first sample is not flagged.
@@ -125,7 +125,7 @@ async def evaluate_jobs(
     #     (accidentally correct) embedding order.
     #   - final_score is None when evaluation failed. Those sort last so one bad Haiku
     #     response neither crashes the run nor displaces a real result (format_digest
-    #     filters them out downstream anyway).
+    #     lists them separately anyway).
     def _sort_key(job: ScoredJob) -> tuple[int, float, float]:
         has_score = job.final_score is not None
         return (
