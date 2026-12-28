@@ -94,6 +94,58 @@ class TestForgetSeen:
 
 
 # ---------------------------------------------------------------------------
+# record_evaluation_results
+# ---------------------------------------------------------------------------
+
+class TestRecordEvaluationResults:
+    def test_failed_job_is_retried_when_its_duplicate_was_also_recorded(self, db):
+        """The dropped duplicate's row shares the fingerprint and must not block it."""
+        winner = _make_job(id="1")
+        duplicate = _make_job(id="2")
+        with db as d:
+            d.mark_seen_bulk([winner, duplicate])
+            d.record_evaluation_results([], [winner], max_attempts=3)
+            assert d.filter_unseen([winner], max_attempts=3) == [winner]
+
+    def test_retry_ends_at_the_limit_even_if_the_title_was_edited(self, db):
+        job = _make_job(id="1")
+        edited = _make_job(id="1", title="Senior ML Engineer")
+        with db as d:
+            d.mark_seen_bulk([job])
+            d.record_evaluation_results([], [job], max_attempts=2)
+            assert d.filter_unseen([edited], max_attempts=2) == [edited]
+            d.record_evaluation_results([], [edited], max_attempts=2)
+            assert d.filter_unseen([edited], max_attempts=2) == []
+
+    def test_giving_up_is_logged_once_the_limit_is_reached(self, db, caplog):
+        job = _make_job(id="1")
+        with db as d:
+            d.mark_seen_bulk([job])
+            d.record_evaluation_results([], [job], max_attempts=2)
+            assert "Giving up" not in caplog.text
+            d.record_evaluation_results([], [job], max_attempts=2)
+        assert "Giving up on job 1" in caplog.text
+
+    def test_retry_keeps_the_stored_text_for_the_feedback_centroid(self, db):
+        job = _make_job(id="1")
+        with db as d:
+            d.mark_seen_bulk([job])
+            d.upsert_feedback([FeedbackEntry(id="1", source=job.source, status="interested")])
+            d.record_evaluation_results([], [job], max_attempts=3)
+            assert d.get_interested_descriptions() == ["ML Engineer. Machine learning role."]
+
+    def test_database_from_before_the_column_keeps_its_rows_seen(self, tmp_path):
+        db_path = tmp_path / "old.db"
+        job = _make_job(id="1")
+        with JobDatabase(db_path) as d:
+            d.mark_seen_bulk([job])
+            d._conn.execute("ALTER TABLE seen_jobs DROP COLUMN evaluation_failures")
+            d._conn.commit()
+        with JobDatabase(db_path) as d:
+            assert d.filter_unseen([job], max_attempts=3) == []
+
+
+# ---------------------------------------------------------------------------
 # filter_unseen
 # ---------------------------------------------------------------------------
 

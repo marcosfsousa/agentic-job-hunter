@@ -72,6 +72,13 @@ class JobDatabase:
         except sqlite3.OperationalError as exc:
             if "duplicate column name" not in str(exc):
                 raise
+        try:
+            self._conn.execute(
+                "ALTER TABLE seen_jobs ADD COLUMN evaluation_failures INTEGER NOT NULL DEFAULT 0"
+            )
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" not in str(exc):
+                raise
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_seen_jobs_first_seen ON seen_jobs(first_seen)"
         )
@@ -109,14 +116,17 @@ class JobDatabase:
     # Public API
     # ------------------------------------------------------------------
 
-    def filter_unseen(self, jobs: list[JobListing]) -> list[JobListing]:
-        """Return only jobs not yet recorded in seen_jobs.
+    def filter_unseen(self, jobs: list[JobListing], max_attempts: int = 1) -> list[JobListing]:
+        """Return jobs not yet recorded in seen_jobs, plus those due an evaluation retry.
 
         Two-step check:
         1. Filter by (id, source) — fast indexed lookup.
         2. Filter remaining by title+company fingerprint — catches jobs that
            re-enter with a new ID (e.g. JSearch ID instability). Jobs caught at
            this step are discarded; the existing DB record is left unchanged.
+
+        A row whose evaluation has failed, but in fewer than `max_attempts` runs, blocks
+        neither step. The default of 1 retries nothing.
         """
         if not jobs:
             return []
@@ -125,8 +135,9 @@ class JobDatabase:
         # Step 1: ID check — fast indexed lookup, handles the common case.
         placeholders, flat_params = _id_source_params(jobs)
         rows = conn.execute(
-            f"SELECT id, source FROM seen_jobs WHERE (id, source) IN ({placeholders})",
-            flat_params,
+            f"SELECT id, source FROM seen_jobs WHERE (id, source) IN ({placeholders})"
+            " AND (evaluation_failures = 0 OR evaluation_failures >= ?)",
+            [*flat_params, max_attempts],
         ).fetchall()
         seen_by_id = set(rows)
         id_unseen = [j for j in jobs if (j.id, j.source) not in seen_by_id]
@@ -140,8 +151,9 @@ class JobDatabase:
         fps = [job_fingerprint(j.title, j.company) for j in id_unseen]
         fp_placeholders = ",".join("?" for _ in fps)
         fp_rows = conn.execute(
-            f"SELECT fingerprint FROM seen_jobs WHERE fingerprint IN ({fp_placeholders})",
-            fps,
+            f"SELECT fingerprint FROM seen_jobs WHERE fingerprint IN ({fp_placeholders})"
+            " AND (evaluation_failures = 0 OR evaluation_failures >= ?)",
+            [*fps, max_attempts],
         ).fetchall()
         seen_by_fp = {row[0] for row in fp_rows}
         unseen = [j for j, fp in zip(id_unseen, fps) if fp not in seen_by_fp]
@@ -250,18 +262,52 @@ class JobDatabase:
     def forget_seen(self, jobs: list[JobListing]) -> None:
         """Remove jobs from seen_jobs so a later run treats them as new.
 
-        Undoes `mark_seen_bulk` for a run that scored nothing. Pass only the jobs that
-        run added: any row matching (id, source) is deleted, whenever it was recorded.
+        Undoes `mark_seen_bulk` for a run that scored nothing. Pass only the jobs
+        `filter_unseen` returned to that run: a matching row is deleted whenever it was
+        recorded. Rows being retried are kept, since deleting one would reset its
+        failure count.
         """
         if not jobs:
             return
         conn = self._require_conn()
         conn.executemany(
-            "DELETE FROM seen_jobs WHERE id = ? AND source = ?",
+            "DELETE FROM seen_jobs WHERE id = ? AND source = ? AND evaluation_failures = 0",
             [(j.id, j.source) for j in jobs],
         )
         conn.commit()
-        logger.debug("forget_seen: removed %d jobs", len(jobs))
+        logger.debug("forget_seen: removed new rows among %d jobs", len(jobs))
+
+    def record_evaluation_results(
+        self, scored: list[JobListing], unscored: list[JobListing], max_attempts: int
+    ) -> None:
+        """Count a failed evaluation for each unscored job; clear the count of each scored one.
+
+        Matches on fingerprint as well as (id, source). A duplicate dropped before
+        evaluation has its own row, which would otherwise keep blocking the retry.
+        """
+        conn = self._require_conn()
+        where = " WHERE (id = ? AND source = ?) OR fingerprint = ?"
+
+        def params(jobs: list[JobListing]) -> list[tuple[str, str, str]]:
+            return [(j.id, j.source, job_fingerprint(j.title, j.company)) for j in jobs]
+
+        conn.executemany("UPDATE seen_jobs SET evaluation_failures = 0" + where, params(scored))
+        conn.executemany(
+            "UPDATE seen_jobs SET evaluation_failures = evaluation_failures + 1" + where,
+            params(unscored),
+        )
+        conn.commit()
+
+        for job in unscored:
+            row = conn.execute(
+                "SELECT evaluation_failures FROM seen_jobs WHERE id = ? AND source = ?",
+                (job.id, job.source),
+            ).fetchone()
+            if row and row[0] >= max_attempts:
+                logger.warning(
+                    "Giving up on job %s (%s): evaluation failed in %d runs",
+                    job.id, job.title, row[0],
+                )
 
     # ------------------------------------------------------------------
     # Internal

@@ -1,4 +1,4 @@
-"""Tests for how run.py's `run_pipeline` handles failed evaluations (#166).
+"""Tests for how run.py's `run_pipeline` handles failed evaluations (#166, #171).
 
 Ingest, ranking, evaluation and email are replaced at run.py's import site. The
 database and the digest file are real, in tmp_path, because they are what a failed
@@ -55,6 +55,7 @@ def pipeline(monkeypatch, tmp_path) -> SimpleNamespace:
     state = SimpleNamespace(
         listings=[_listing("a"), _listing("b")],
         evaluated=[],
+        pool=[],  # ids the last run sent for evaluation
         emails=[],
         db_path=tmp_path / "jobscout.db",
         digest=tmp_path / "digests" / f"{date.today().isoformat()}.md",
@@ -68,6 +69,7 @@ def pipeline(monkeypatch, tmp_path) -> SimpleNamespace:
         anthropic_api_key="test-key",
         llm_model="mock-model",
         top_n=25,
+        max_evaluation_attempts=3,
         reeval_below=4,
         llm_temperature=0.0,
     )
@@ -79,7 +81,8 @@ def pipeline(monkeypatch, tmp_path) -> SimpleNamespace:
         async def fetch(self, max_results, since=None) -> list[JobListing]:
             return state.listings
 
-    async def _evaluate(*_args, **_kwargs) -> list[ScoredJob]:
+    async def _evaluate(jobs, *_args, **_kwargs) -> list[ScoredJob]:
+        state.pool = [j.listing.id for j in jobs]
         return state.evaluated
 
     async def _send(digest, *_args) -> None:
@@ -154,3 +157,82 @@ async def test_nothing_to_evaluate_is_not_a_failure(pipeline):
 
     assert pipeline.digest.exists()
     assert _unseen_ids(pipeline.db_path, pipeline.listings) == []
+
+
+async def test_failed_listing_is_retried_until_the_limit(pipeline):
+    pipeline.evaluated = [_scored(_listing("a")), _unscored(_listing("b"))]
+    await run.run_pipeline()
+    assert pipeline.pool == ["a", "b"]
+
+    # Something else scores each day, so these are partial failures too.
+    for day in ("c", "d"):
+        pipeline.listings.append(_listing(day))
+        pipeline.evaluated = [_scored(_listing(day)), _unscored(_listing("b"))]
+        await run.run_pipeline()
+        assert pipeline.pool == ["b", day]
+
+    pipeline.evaluated = []
+    await run.run_pipeline()
+    assert pipeline.pool == []
+
+
+async def test_listing_scored_on_retry_is_not_evaluated_again(pipeline):
+    pipeline.evaluated = [_scored(_listing("a")), _unscored(_listing("b"))]
+    await run.run_pipeline()
+
+    pipeline.evaluated = [_scored(_listing("b"))]
+    await run.run_pipeline()
+    assert pipeline.pool == ["b"]
+
+    pipeline.evaluated = []
+    await run.run_pipeline()
+    assert pipeline.pool == []
+
+
+async def test_listing_below_the_rank_cut_stays_seen(pipeline):
+    """"b" was ingested but never came back from evaluation, so it did not fail."""
+    pipeline.evaluated = [_scored(_listing("a"))]
+    await run.run_pipeline()
+
+    pipeline.evaluated = []
+    await run.run_pipeline()
+    assert pipeline.pool == []
+
+
+async def test_total_failure_keeps_the_count_of_a_listing_being_retried(pipeline):
+    pipeline.evaluated = [_scored(_listing("a")), _unscored(_listing("b"))]
+    await run.run_pipeline()
+
+    pipeline.listings.append(_listing("c"))
+    pipeline.evaluated = [_unscored(_listing("b")), _unscored(_listing("c"))]
+    with pytest.raises(JobScoutEvaluationError):
+        await run.run_pipeline()
+
+    with JobDatabase(pipeline.db_path) as db:
+        rows = dict(db._conn.execute("SELECT id, evaluation_failures FROM seen_jobs"))
+    assert rows == {"a": 0, "b": 1}
+
+
+async def test_partial_failure_in_a_dry_run_does_not_touch_the_database(pipeline):
+    pipeline.evaluated = [_scored(_listing("a")), _unscored(_listing("b"))]
+
+    await run.run_pipeline(dry_run=True)
+
+    assert not pipeline.db_path.exists()
+
+
+async def test_email_names_the_unscored_listing(pipeline):
+    pipeline.evaluated = [_scored(_listing("a")), _unscored(_listing("b"))]
+
+    await run.run_pipeline()
+
+    assert "ML Engineer b" in pipeline.emails[0]
+
+
+async def test_unscored_listing_alone_does_not_trigger_an_email(pipeline, monkeypatch):
+    monkeypatch.setattr(run.get_config().profile, "email_min_score", 9)
+    pipeline.evaluated = [_scored(_listing("a")), _unscored(_listing("b"))]
+
+    await run.run_pipeline()
+
+    assert pipeline.emails == []

@@ -69,6 +69,11 @@ class AppConfig(BaseModel):
     # default because "all config via config.py".
     top_n: int = Field(default=25, ge=1)
 
+    # Runs in which a listing's evaluation may fail before it stays seen for good
+    # (#171). Each retry takes a top_n slot, so a listing that can never be scored must
+    # not keep one for as long as it stays listed. 1 disables retries.
+    max_evaluation_attempts: int = Field(default=3, ge=1)
+
     # --- freelancermap operational thresholds -----------------------------
     # Operational, not preferences: these describe how hard we may lean on the
     # source and when to call it broken. Job preferences live in profile.yaml.

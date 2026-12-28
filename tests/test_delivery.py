@@ -98,6 +98,22 @@ class TestFormatDigest:
         assert "## 1." in result
         assert "## 2." not in result
 
+    def test_unscored_jobs_are_named_but_not_counted(self):
+        jobs = [_make_scored_job("j1"), _make_scored_job("j2", with_evaluation=False)]
+        result = format_digest(jobs, run_date=_RUN_DATE)
+        assert "**1 match**" in result
+        section = result.split("## Could not be scored")[1]
+        assert "- ML Engineer — Test GmbH ([View](https://example.com/job/j2))" in section
+        assert "j1" not in section
+
+    def test_unscored_jobs_are_named_when_nothing_was_scored(self):
+        result = format_digest([_make_scored_job(with_evaluation=False)], run_date=_RUN_DATE)
+        assert "_No evaluated matches for today._" in result
+        assert "## Could not be scored" in result
+
+    def test_no_unscored_section_when_everything_was_scored(self):
+        assert "Could not be scored" not in format_digest([_make_scored_job()], run_date=_RUN_DATE)
+
     def test_count_line_singular(self):
         result = format_digest([_make_scored_job()], run_date=_RUN_DATE)
         assert "**1 match**" in result
