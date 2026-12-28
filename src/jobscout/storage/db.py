@@ -241,19 +241,25 @@ class JobDatabase:
         return [(id_, src, title or "", company or "") for id_, src, title, company in rows]
 
     def mark_seen_bulk(self, jobs: list[JobListing]) -> None:
-        """Record jobs as seen with their text. Safe to call multiple times on the same jobs."""
+        """Record jobs as seen with their text. Safe to call multiple times on the same jobs.
+
+        A new row takes the failure count of any row sharing its fingerprint. Starting at
+        0, a repost under a new ID would block the retry it was let in by.
+        """
         if not jobs:
             return
         conn = self._require_conn()
         now = datetime.now(timezone.utc).isoformat()
         conn.executemany(
             "INSERT OR IGNORE INTO seen_jobs"
-            " (id, source, first_seen, title, company, description, fingerprint)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " (id, source, first_seen, title, company, description, fingerprint,"
+            "  evaluation_failures)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?,"
+            "  (SELECT COALESCE(MAX(evaluation_failures), 0) FROM seen_jobs WHERE fingerprint = ?))",
             [
-                (j.id, j.source, now, j.title, j.company, j.description,
-                 job_fingerprint(j.title, j.company))
+                (j.id, j.source, now, j.title, j.company, j.description, fp, fp)
                 for j in jobs
+                for fp in [job_fingerprint(j.title, j.company)]
             ],
         )
         conn.commit()
@@ -265,7 +271,7 @@ class JobDatabase:
         Undoes `mark_seen_bulk` for a run that scored nothing. Pass only the jobs
         `filter_unseen` returned to that run: a matching row is deleted whenever it was
         recorded. Rows being retried are kept, since deleting one would reset its
-        failure count.
+        failure count. So is a repost of one: it carries the same count and stays eligible.
         """
         if not jobs:
             return

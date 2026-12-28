@@ -107,6 +107,19 @@ class TestRecordEvaluationResults:
             d.record_evaluation_results([], [winner], max_attempts=3)
             assert d.filter_unseen([winner], max_attempts=3) == [winner]
 
+    def test_repost_that_misses_evaluation_does_not_end_the_retry(self, db):
+        """A repost is recorded during the retry run, then falls below the rank cut."""
+        failed = _make_job(id="1")
+        repost = _make_job(id="2")
+        with db as d:
+            d.mark_seen_bulk([failed])
+            d.record_evaluation_results([], [failed], max_attempts=2)
+            d.mark_seen_bulk(d.filter_unseen([failed, repost], max_attempts=2))
+            assert d.filter_unseen([failed, repost], max_attempts=2) == [failed, repost]
+
+            d.record_evaluation_results([], [repost], max_attempts=2)
+            assert d.filter_unseen([failed, repost], max_attempts=2) == []
+
     def test_retry_ends_at_the_limit_even_if_the_title_was_edited(self, db):
         job = _make_job(id="1")
         edited = _make_job(id="1", title="Senior ML Engineer")
