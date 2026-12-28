@@ -72,6 +72,28 @@ class TestContextManager:
 
 
 # ---------------------------------------------------------------------------
+# forget_seen
+# ---------------------------------------------------------------------------
+
+class TestForgetSeen:
+    def test_empty_input_is_a_no_op(self, db):
+        with db as d:
+            d.mark_seen_bulk([_make_job()])
+            d.forget_seen([])
+            assert d.filter_unseen([_make_job()]) == []
+
+    def test_forgets_only_the_jobs_passed(self, db):
+        """Same id under another source stays: the key is (id, source)."""
+        target = _make_job(id="1", source="freelancermap", company="Acme GmbH")
+        same_id = _make_job(id="1", source="other", company="Beta Corp")
+        other = _make_job(id="2", source="freelancermap", company="Gamma AG")
+        with db as d:
+            d.mark_seen_bulk([target, same_id, other])
+            d.forget_seen([target])
+            assert d.filter_unseen([target, same_id, other]) == [target]
+
+
+# ---------------------------------------------------------------------------
 # filter_unseen
 # ---------------------------------------------------------------------------
 

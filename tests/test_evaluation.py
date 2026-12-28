@@ -4,6 +4,7 @@ No real API calls — Haiku responses are mocked via unittest.mock.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -11,6 +12,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import anthropic
 import pytest
 
 from jobscout.delivery.formatter import format_digest
@@ -261,6 +263,21 @@ class TestEvaluateJobs:
         )
 
         assert client.messages.create.call_args.kwargs["temperature"] == 1.0
+
+    async def test_request_matches_the_installed_sdk_signature(self, profile):
+        """Every argument we send is one the installed SDK's `create()` accepts.
+
+        The mock accepts anything, so the suite stayed green on an SDK that rejected
+        `temperature` while every production evaluation failed (#166). This binds the
+        arguments actually sent to the real signature, without making a request.
+        """
+        client = _mock_client()
+        await evaluate_jobs(
+            [_make_scored_job("sig-1")], profile, client, model="mock-model", top_n=25
+        )
+
+        real_create = anthropic.AsyncAnthropic(api_key="test-key").messages.create
+        inspect.signature(real_create).bind(**client.messages.create.call_args.kwargs)
 
     async def test_reeval_fires_when_score_below_threshold(self, profile):
         """First score 3 < reeval_below=4 triggers a second call; higher score (7) wins."""

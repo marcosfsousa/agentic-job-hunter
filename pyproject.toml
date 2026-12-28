@@ -8,7 +8,10 @@ version = "0.1.0"
 description = "Personal AI job matching pipeline for AI/ML roles in Germany"
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic>=0.85",
+    # Below 1 on purpose (#166). 1.0 removed the `temperature` argument that evaluation
+    # pins (#129). On 1.x it can still go through `extra_body`; 2.x defaults to an API
+    # version that rejects it for every model, so moving there means giving up the pin.
+    "anthropic>=0.85,<1",
     "sentence-transformers>=5.3",
     "httpx>=0.28",
     "pydantic>=2.12",
