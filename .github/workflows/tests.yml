@@ -27,13 +27,14 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       # tests/test_ranking.py constructs a real ProfileEmbedder, which downloads
-      # the sentence-transformer on a cold runner. Same key as daily_run.yml so
-      # the two share one cache entry.
+      # the sentence-transformer on a cold runner. The key hashes the file that
+      # names the model, so a model change invalidates it. Same key as
+      # daily_run.yml so the two share one cache entry.
       - name: Cache HuggingFace model
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: huggingface-multi-qa-MiniLM
+          key: huggingface-${{ hashFiles('src/jobscout/ranking/embedder.py') }}
 
       - name: Install dependencies
         run: pip install -e ".[dev]"
