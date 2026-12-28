@@ -15,7 +15,7 @@ from jobscout.config import get_config
 from jobscout.delivery.email_sender import send_digest
 from jobscout.delivery.formatter import format_digest
 from jobscout.delivery.writer import write_digest
-from jobscout.evaluation.evaluator import evaluate_jobs
+from jobscout.evaluation.evaluator import JobScoutEvaluationError, evaluate_jobs
 from jobscout.filters.dedup import deduplicate_listings
 from jobscout.filters.hard_filter import apply_hard_filter
 from jobscout.models import FeedbackEntry, JobListing, ScoredJob
@@ -141,6 +141,9 @@ async def run_pipeline(
 
     Returns:
         Filtered job listings ready for ranking.
+
+    Raises:
+        JobScoutEvaluationError: Jobs were sent for evaluation and none was scored.
     """
     config = get_config()
     feedback_path = config.feedback_path
@@ -170,6 +173,7 @@ async def run_pipeline(
     # Deduplicate + feedback filter (skip on dry-run)
     # ------------------------------------------------------------------
     embedder = ProfileEmbedder()
+    newly_seen: list[JobListing] = []
 
     if dry_run:
         actionable = all_jobs
@@ -178,9 +182,11 @@ async def run_pipeline(
     else:
         with JobDatabase(config.db_path) as db:
             _sync_feedback(db, feedback_path)
-            unseen = db.filter_unseen(all_jobs)
-            db.mark_seen_bulk(unseen)
-            unseen = deduplicate_listings(unseen)
+            newly_seen = db.filter_unseen(all_jobs)
+            # Before evaluation, not after: get_interested_descriptions below reads the
+            # text of these rows. A run that scores nothing takes them back out.
+            db.mark_seen_bulk(newly_seen)
+            unseen = deduplicate_listings(newly_seen)
             actionable = db.filter_feedback(unseen)
             feedback_docs = db.get_interested_descriptions()
 
@@ -214,6 +220,18 @@ async def run_pipeline(
         temperature=config.llm_temperature,
     )
 
+    # Checked before delivery, so a failed re-run cannot overwrite the digest an earlier
+    # run wrote today. An empty pool is a quiet day, not a failure.
+    scored = sum(1 for job in evaluated if job.evaluation is not None)
+    if evaluated and not scored:
+        if not dry_run:
+            with JobDatabase(config.db_path) as db:
+                db.forget_seen(newly_seen)
+        raise JobScoutEvaluationError(
+            f"All {len(evaluated)} evaluations failed - no digest written. "
+            "See the 'Evaluation failed' warnings above for the cause."
+        )
+
     # ------------------------------------------------------------------
     # Deliver
     # ------------------------------------------------------------------
@@ -231,7 +249,7 @@ async def run_pipeline(
         else:
             logger.info("Email skipped - no jobs scored >= %d/10", min_score)
 
-    logger.info("Pipeline complete - %d jobs evaluated", len(evaluated))
+    logger.info("Pipeline complete - %d of %d jobs scored", scored, len(evaluated))
     return evaluated
 
 

@@ -8,7 +8,10 @@ version = "0.1.0"
 description = "Personal AI job matching pipeline for AI/ML roles in Germany"
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic>=0.85",
+    # Below 1 on purpose (#166). 1.0 removed `temperature` from messages.create, and 2.x
+    # also defaults to an API version that rejects it for every model. Evaluation pins
+    # temperature (#129), so lifting this bound means deciding what replaces the pin.
+    "anthropic>=0.85,<1",
     "sentence-transformers>=5.3",
     "httpx>=0.28",
     "pydantic>=2.12",

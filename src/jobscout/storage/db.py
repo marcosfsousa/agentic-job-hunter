@@ -247,6 +247,22 @@ class JobDatabase:
         conn.commit()
         logger.debug("mark_seen_bulk: recorded %d jobs", len(jobs))
 
+    def forget_seen(self, jobs: list[JobListing]) -> None:
+        """Remove jobs from seen_jobs so a later run treats them as new.
+
+        Undoes `mark_seen_bulk` for a run that scored nothing. Pass only the jobs that
+        run added: any row matching (id, source) is deleted, whenever it was recorded.
+        """
+        if not jobs:
+            return
+        conn = self._require_conn()
+        conn.executemany(
+            "DELETE FROM seen_jobs WHERE id = ? AND source = ?",
+            [(j.id, j.source) for j in jobs],
+        )
+        conn.commit()
+        logger.debug("forget_seen: removed %d jobs", len(jobs))
+
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
