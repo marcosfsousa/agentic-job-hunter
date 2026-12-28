@@ -98,7 +98,28 @@ gh run list --limit 5 --workflow=daily_run.yml
 gh run view <RUN_ID> --log | awk -F'\t' '$2=="Run pipeline" {print $3}' | grep "jobscout\."
 ```
 
+### Check whether a workflow actually runs
+```bash
+gh workflow list --all                              # the workflow object: active or disabled
+grep -n -A6 '^on:' .github/workflows/daily_run.yml  # the triggers in the file
+gh workflow run daily_run.yml                       # run the pipeline by hand
+```
+
+These are two independent switches and only the second is in the repo. A workflow can read as armed
+in the YAML, with green CI, while its object is disabled on GitHub. That once hid 19 days of
+missed runs (`docs/build-log.md`, "Ops — 2026-07-31").
+
+### Automatic PR review
+```bash
+grep -n -A5 '^  review:' .github/workflows/claude.yml  # `if: false` means disarmed
+```
+
+To re-arm it, restore the `review:` job's `if:` condition; the original is in the comment on that
+job. `@claude <request>` on a PR asks for a review on demand either way.
+
 ### Re-score the hand-scored corpus (#96)
+
+This is the runbook for the validation gate in `CLAUDE.md`.
 
 `pytest` alone runs the corpus **offline**, from the recorded tool scores in
 `tests/fixtures/scored_postings.yaml` — no network, no API key. That is the mode CI runs,
@@ -107,7 +128,7 @@ and the mode that reports the six recorded baseline failures as `xfailed`.
 Live re-scoring calls Haiku once per posting and is opt-in:
 
 ```bash
-JOBSCOUT_LIVE_EVAL=1 pytest tests/test_scored_postings.py -q   # needs ANTHROPIC_API_KEY
+JOBSCOUT_LIVE_EVAL=1 pytest tests/test_scored_postings.py -rs   # needs ANTHROPIC_API_KEY
 ```
 
 The key does not have to be exported for that run — the harness loads `.env` itself, from
@@ -121,7 +142,7 @@ resolves into a checkout that has no copy of them. Point the variable at one cop
 outside any checkout and every checkout reads it (#122):
 
 ```bash
-JOBSCOUT_FIXTURE_DIR=~/jobscout-fixtures JOBSCOUT_LIVE_EVAL=1 pytest tests/test_scored_postings.py -q
+JOBSCOUT_FIXTURE_DIR=~/jobscout-fixtures JOBSCOUT_LIVE_EVAL=1 pytest tests/test_scored_postings.py -rs
 ```
 
 Put it in the main checkout's `.env` to set it once for every worktree — that is the same
@@ -149,12 +170,29 @@ a public repo, guarded by `tests/test_repo_invariants.py`. On a fresh clone with
 with that reason — every case but the synthetic control above, which reads nothing and
 still runs. The format for re-creating the text is in the manifest's header comment.
 
-Run this before and after a `SYSTEM_PROMPT` change — the five `live_rescorable` cases are
-real listings hand-scored against the real `profile.yaml`, which is exactly what CLAUDE.md's
-"test with at least 5 real job listings" gate is asking for.
+**Using it as the gate.** Run it before and after a change to `SYSTEM_PROMPT`, `profile.yaml` or
+the filter predicates, and comment both results on the issue.
 
-**Read a live result as evidence about the rule, not about the score.** Those five are
-scored against *excerpts* — the clauses the rule reads — and the human scored the whole
+- **Read the skips first.** The run exits green when every corpus case skipped, and a skipped case
+  is not evidence. `-rs` prints each one with its reason.
+- **What a live run reports.** Cases with `text_provenance: excerpt` are compared on which rules
+  fired; only `full` cases are judged on their band. Most known defects are band-visible offline
+  only, so do not derive a live band accuracy from the offline `xfailed` count. If no `full` case
+  ran, say so and report the fired rules alone.
+- **After a rubric edit the excerpt comparison skips**, because `live_baseline` describes the old
+  prompt, and the offline `test_live_baselines_are_not_stale` fails. Re-measure `live_baseline` as
+  the manifest header describes; its old and new `fired` counts are the before and after. Never
+  edit a fingerprint to match.
+- **The harness never runs the hard filter**: it hands listings straight to `evaluate_jobs`. For a
+  predicate change its result says nothing about the predicate; `tests/test_filter.py` covers that.
+- **Without the key or the posting text**, write "not validated" in the PR and leave it in draft
+  for someone who has both.
+
+The ≥5-listing check cited in older build-log entries is superseded by this gate, and a live run
+does not satisfy it: too few cases are live, and most of those are excerpts.
+
+**Read a live result as evidence about the rule, not about the score.** An excerpt holds only the
+clauses the rule reads, and the human scored the whole
 posting, so the two are not the same conditions. Watch whether the clause fires and in
 which direction; do not tune a rule until an excerpt reproduces a human number. Each case
 records its `text_provenance` and the excerpt repeats it in front matter, so a full posting

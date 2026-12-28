@@ -17,8 +17,8 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 /
 ├── CONTEXT.md
 ├── docs/adr/
-│   ├── 0001-profile-yaml-as-single-source-of-truth.md
-│   └── 0002-sqlite-for-dedup-and-feedback.md
+│   ├── 0001-contract-data-model.md
+│   └── 0002-freelance-profile-schema.md
 └── src/jobscout/
 ```
 
