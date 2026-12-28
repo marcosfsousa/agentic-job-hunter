@@ -199,11 +199,6 @@ records its `text_provenance` and the excerpt repeats it in front matter, so a f
 behind a case declared `excerpt` fails rather than quietly upgrading the claim. The offline
 baseline is unaffected — it never reads the text.
 
-### Check GH Actions queue delay trend
-```bash
-gh run list --limit 10 --workflow=daily_run.yml --json startedAt,createdAt | python scripts/check_run_delays.py
-```
-
 ## Future extensions (not in scope for MVP)
 Do not build these during the initial sprint:
 - Feedback loop (thumbs-up/down data to adjust scoring weights)

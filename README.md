@@ -2,7 +2,7 @@
 
 JobScout is a personal AI job-matching pipeline for freelance/contract AI/ML work in the German market.
 
-It pulls listings from freelancermap, removes obvious mismatches with deterministic filters, ranks the remaining projects with multilingual semantic search, asks an LLM to evaluate only the strongest candidates, and delivers a daily digest by email plus a markdown archive. The goal is simple: fewer, better projects to review by hand. It finds and ranks — you decide what to apply to.
+It pulls listings from freelancermap, removes obvious mismatches with deterministic filters, ranks the remaining projects with multilingual semantic search, asks an LLM to evaluate only the strongest candidates, and delivers a digest by email plus a markdown archive. The goal is simple: fewer, better projects to review by hand. It finds and ranks — you decide what to apply to.
 
 This project is intentionally opinionated:
 - it never auto-applies
@@ -40,7 +40,7 @@ Highlights:
 - multilingual semantic ranking with `intfloat/multilingual-e5-small` (asymmetric profile-query vs. job-document search via e5’s `query:` / `passage:` prefixes)
 - LLM scoring with Claude Haiku on the reduced candidate set only
 - fingerprint-based deduplication for unstable third-party job IDs
-- GitHub Actions daily scheduler with cache-persisted SQLite state (the database is never committed)
+- manually triggered GitHub Actions workflow with cache-persisted SQLite state (the database is never committed)
 - ~290 pytest checks covering the adapter, filters, ranking, storage, delivery, and edge cases
 
 ## Tech Stack
@@ -50,7 +50,7 @@ Highlights:
 - `sentence-transformers` + `numpy` for local embeddings
 - Anthropic Claude Haiku for structured job evaluation
 - Resend for email delivery
-- GitHub Actions for scheduled runs
+- GitHub Actions for tests and on-demand pipeline runs
 
 ## Project Structure
 
@@ -88,7 +88,7 @@ Environment variables — `ANTHROPIC_API_KEY` and the optional Resend keys — l
 For recruiters and hiring teams, this project demonstrates:
 - product thinking: optimize for signal, not raw volume
 - applied AI judgment: models are used where they add value, not where simple rules are better
-- backend engineering: typed Python, modular architecture, persistent state, automated scheduling
+- backend engineering: typed Python, modular architecture, persistent state, CI
 - cost awareness: LLM calls happen after filtering and ranking, not across the full corpus
 - operational realism: idempotency, failure handling, digest history, and review workflows
 
